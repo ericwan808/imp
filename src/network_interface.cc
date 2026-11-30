@@ -31,7 +31,7 @@ NetworkInterface::NetworkInterface( string_view name,
 void NetworkInterface::send_datagram( InternetDatagram dgram, const Address& next_hop )
 {
   const uint32_t next_hop_num = next_hop.ipv4_numeric();
- 
+
   update_arp_requests( next_hop_num ); // check if ip is stale
 
   // if we have a valid ip
@@ -55,7 +55,8 @@ void NetworkInterface::send_datagram( InternetDatagram dgram, const Address& nex
     ARPrequest.sender_ip_address = ip_address_.ipv4_numeric();
     ARPrequest.target_ip_address = next_hop_num;
 
-    const EthernetHeader header { .dst = ETHERNET_BROADCAST, .src = ethernet_address_, .type = EthernetHeader::TYPE_ARP };
+    const EthernetHeader header {
+      .dst = ETHERNET_BROADCAST, .src = ethernet_address_, .type = EthernetHeader::TYPE_ARP };
     const EthernetFrame frame { .header = header, .payload = serialize( ARPrequest ) };
     transmit( frame );
 
@@ -111,7 +112,6 @@ void NetworkInterface::recv_frame( EthernetFrame frame )
       }
     }
   }
-
 
   // received datagram
   if ( recv_header.type == EthernetHeader::TYPE_IPv4 ) {

@@ -1,14 +1,15 @@
 #include "socket.hh"
 
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <mutex>
+#include <random>
 #include <span>
 #include <string>
 #include <thread>
-#include <vector>
-#include <random>
 #include <unordered_map>
+#include <vector>
 
 using namespace std;
 
@@ -19,98 +20,108 @@ struct Client
   string lobby; // home lobby is empty string
 };
 
+vector<Client> clients;
+mutex clients_mutex;
+
 vector<string> words;
 random_device rd;
-mt19937 gen(rd());
+mt19937 gen( rd() );
 uniform_int_distribution<size_t> dist;
 
-void broadcast( const string& message,  const string& lobby)
+void broadcast( const string& message, const string& lobby )
 {
   lock_guard<mutex> lock( clients_mutex );
   for ( const auto& client : clients )
-    if (client.lobby == lobby){
+    if ( client.lobby == lobby ) {
       client.socket->write( message );
     }
 }
 
 class HangmanGame
 {
-  string lobby;
-  string answer;
-  vector<uint8_t> guesses = vector<uint8_t>(26); // 0 is unguessed, 1 is incorrect guess, 2 is correct guess
-  int num_guesses;
-  bool game_active;
-  mutex game_mutex;
-  shared_ptr<TCPSocket> host;
 
-  void setup_game(string answ){
+  string answer {};
+  vector<uint8_t> guesses = vector<uint8_t>( 26 ); // 0 is unguessed, 1 is incorrect guess, 2 is correct guess
+  int num_guesses = 0;
+
+public:
+  string lobby {};
+  bool game_active = false;
+  mutex game_mutex {};
+  shared_ptr<TCPSocket> game_host {}; // using socket as unique identifier for game_host
+
+  explicit HangmanGame( string lobby_name ) : lobby( lobby_name ) {}
+
+  // TODO: make sure answ only contains a-z
+  void setup_game( Client& client, string answ )
+  {
     num_guesses = 0;
     game_active = true;
-    for(int i = 0; i < 26; i++){
+    for ( int i = 0; i < 26; i++ ) {
       guesses[i] = 0;
     }
 
-    if (!answ.empty()){
+    game_host = client.socket;
+
+    if ( !answ.empty() ) {
       answer = answ;
     } else {
-      answer = words[dist(gen)];
+      answer = words[dist( gen )];
     }
     display_game_info();
   }
 
-  void guess_letter(Client client, char guess){
-    if (guess - 'a' < 0 || guess - 'a' > 25){
-      client.socket -> write("SERVER: Invalid guess.\n");
+  void guess_letter( Client& client, char guess )
+  {
+    if ( guess - 'a' < 0 || guess - 'a' > 25 ) {
+      client.socket->write( "SERVER: Invalid guess.\n" );
       return;
     }
-    if (guesses[guess-'a'] == 0){
-      if (find(answer.begin(), answer.end(), guess) == haystack.end()){
-        broadcast("SERVER: " + client.username + " has WRONGLY guessed the letter " + guess + ".\n", lobby);
-        guesses[guess-'a'] = 1;
+    if ( guesses[guess - 'a'] == 0 ) {
+      if ( find( answer.begin(), answer.end(), guess ) == answer.end() ) {
+        broadcast( "SERVER: " + client.username + " has WRONGLY guessed the letter " + guess + ".\n", lobby );
+        guesses[guess - 'a'] = 1;
       } else {
-        broadcast("SERVER: " + client.username + " has CORRECTLY guessed the letter " + guess + "!\n", lobby);
-        guesses[guess-'a'] = 2;
+        broadcast( "SERVER: " + client.username + " has CORRECTLY guessed the letter " + guess + "!\n", lobby );
+        guesses[guess - 'a'] = 2;
       }
       num_guesses++;
       display_game_info();
     } else {
-      client.socket -> write("SERVER: The letter " + guess + " has already been guessed.\n", lobby);
+      client.socket->write( "SERVER: The letter " + string { guess } + " has already been guessed.\n" );
     }
   }
 
-  void display_game_info(){
+  void display_game_info()
+  {
 
-    string displayed_answer(game.answer.size(), "-");
-    for(int i = 0; i<answer.size(); i++){
-      if (guesses[answer[i] - 'a'] == 2){
+    string displayed_answer( answer.size(), '-' );
+    for ( size_t i = 0; i < answer.size(); i++ ) {
+      if ( guesses[answer[i] - 'a'] == 2 ) {
         displayed_answer[i] = answer[i];
       }
     }
 
     string guess_status;
-    for(int i = 0; i<26; i++){
-      if(guesses[i] == 0){
+    for ( size_t i = 0; i < 26; i++ ) {
+      if ( guesses[i] == 0 ) {
         guess_status += '-';
-      } else if (guesses[i] == 1){
+      } else if ( guesses[i] == 1 ) {
         guess_status += "X";
-      } else if (guesses[i] == 2){
+      } else if ( guesses[i] == 2 ) {
         guess_status += "+";
       }
     }
 
-    string info_str = "SERVER: " + displayed_answer 
-    + "\n        abcdefghijklmnopqrstuvwxyz\n        " 
-    + guess_status
-    + "\n        Guesses: " + stoi(num_guesses) + "\n";
+    string info_str = "SERVER: " + displayed_answer + "\n        abcdefghijklmnopqrstuvwxyz\n        "
+                      + guess_status + "\n        Guesses: " + to_string( num_guesses ) + "\n";
 
-    broadcast( info_str, lobby);
+    broadcast( info_str, lobby );
   }
-
 };
 
-vector<Client> clients;
-unordered_map<string, HangemanGame> games;
-mutex clients_mutex;
+unordered_map<string, HangmanGame> games;
+mutex games_mutex;
 
 /*
 string get_username( const shared_ptr<TCPSocket>& socket )
@@ -124,8 +135,6 @@ string get_username( const shared_ptr<TCPSocket>& socket )
   return "Anon";
 }*/
 
-
-
 void remove_client( const shared_ptr<TCPSocket>& socket )
 {
   lock_guard<mutex> lock( clients_mutex );
@@ -137,76 +146,95 @@ void remove_client( const shared_ptr<TCPSocket>& socket )
   }
 }
 
-void load_words(const string& filename) {
-    ifstream file(filename);
-
-    if (!file.is_open()) {
-        throw runtime_error("Could not open file: " + filename);
-    }
-
-    string word;
-    while (getline(file, word)) {
-      words.push_back(word);
-    }
-    dist = uniform_int_distribution<size_t>(0, words.size() - 1);
+void set_lobby_global( Client& client, const string& lobby )
+{
+  lock_guard<mutex> lock( clients_mutex );
+  for ( auto& c : clients ) {
+    if ( c.socket == client.socket )
+      c.lobby = lobby;
+  }
 }
 
-void handle_game_command(Client client, string& message){
-  lock_guard<mutex> lock(game_mutex);
+void load_words( const string& filename )
+{
+  ifstream file( filename );
 
-  if (message.size() >= 7 && message.substr(0,6) == "@JOIN "){
-    client.lobby = message.substr(6);
+  if ( !file.is_open() ) {
+    throw runtime_error( "Could not open file: " + filename );
   }
-  if (message == "@EXIT"){
-    client.socket -> write("SERVER: You have left " + client.lobby + ".\n");
+
+  string word;
+  while ( getline( file, word ) ) {
+    words.push_back( word );
+  }
+  dist = uniform_int_distribution<size_t>( 0, words.size() - 1 );
+}
+
+HangmanGame& get_game( const string& lobby )
+{
+  lock_guard<mutex> lock( games_mutex );
+
+  if ( !games.contains( lobby ) ) {
+    games.emplace( lobby, lobby );
+  }
+
+  return games.at( lobby );
+}
+
+void handle_game_command( Client& client, string& message )
+{
+
+  if ( message.size() >= 7 && message.substr( 0, 6 ) == "@JOIN " ) {
+    lock_guard<mutex> lock( clients_mutex );
+    set_lobby_global( client, message.substr( 6 ) );
+    client.lobby = message.substr( 6 );
+    client.socket->write( "SERVER: You have joined " + client.lobby + ".\n" );
+  }
+  if ( message == "@EXIT" ) {
+    lock_guard<mutex> lock( clients_mutex );
+    client.socket->write( "SERVER: You have left " + client.lobby + ".\n" );
+    set_lobby_global( client, "" );
     client.lobby = "";
     return;
   }
 
   string lobby = client.lobby;
-  HangmanGame game;
+  HangmanGame& game = get_game( lobby );
 
-  if (!games.contains(lobby)){
-    games[lobby] = HangmanGame();
-    games[lobby].host = client.socket;
-  }
-  
-  // TODO: prevent games from starting in home lobby
-  game = games[lobby];
-  
-  if (!game.game_active){
-    if (message.size() >= 7 && message.substr(0,6) == "@PLAY "){
-      broadcast("SERVER: " + client.username + " has started a new game of hangman.\n", lobby);
-      string answer = message.substr(6);
-      game.setup_game(answer);
+  // TODO: if client joined, should quit here after game is created
+
+  lock_guard<mutex> lock( game.game_mutex );
+
+  if ( !game.game_active ) {
+    // TODO: when using @PLAY with no given answer call setup_game("");
+    if ( message.size() >= 7 && message.substr( 0, 6 ) == "@PLAY " ) {
+      broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
+      string answer = message.substr( 6 );
+      game.setup_game( client, answer );
     } else {
-      client.socket -> write("SERVER: No active game. Start one with @PLAY\n");
+      client.socket->write( "SERVER: No active game. Start one with @PLAY\n" );
     }
     return;
   }
 
-  if (message.substr(0,6) == "@PLAY "){
-    client.socket -> write("SERVER: A game of hangman is already in progress in this lobby.\n");
-  }
-  else if (message == "@QUIT"){
-    if (client.socket == game.host){
-      broadcast("SERVER: " + client.username + " has terminated the game.\n", lobby);
+  if ( message.substr( 0, 6 ) == "@PLAY " ) {
+    client.socket->write( "SERVER: A game of hangman is already in progress in this lobby.\n" );
+  } else if ( message == "@QUIT" ) {
+    if ( client.socket == game.game_host ) {
+      broadcast( "SERVER: " + client.username + " has terminated the game.\n", lobby );
       game.game_active = false;
     } else {
-      client.socket -> write("SERVER: You cannot terminate the game.\n");
+      client.socket->write( "SERVER: You cannot terminate the game.\n" );
     }
 
-  }
-  else if (message.size() == 8 && message.substr(0,7) == "@GUESS "){
-    game.guess_letter(client, tolower(message[7]));
-  }
-  else if (message == "@INFO"){
+  } else if ( message.size() == 8 && message.substr( 0, 7 ) == "@GUESS " ) {
+    game.guess_letter( client, tolower( message[7] ) ); // TODO: error checking
+  } else if ( message == "@INFO" ) {
     game.display_game_info();
-  }
-  else if (message == "@HELP"){
-    client.socket -> write("SERVER: ...\n"); // TODO: list help commands
+  } else if ( message == "@HELP" ) {         // TODO: currently @HELP only runs when game is active
+    client.socket->write( "SERVER: ...\n" ); // TODO: list help commands
   } else {
-    client.socket -> write("SERVER: Invalid command. Type @HELP for list of commands.\n");
+    client.socket->write( "SERVER: Invalid command. Type @HELP for list of commands.\n" );
   }
 }
 
@@ -216,7 +244,7 @@ void handle_client( Client client )
   try {
     while ( true ) {
       string data;
-      client.socket ->read( data );
+      client.socket->read( data );
       if ( data.empty() )
         break;
       buffer += data;
@@ -235,8 +263,8 @@ void handle_client( Client client )
         // TODO: if message is @PLAY, replace answer with **** in formatted_message
         broadcast( formatted_message, client.lobby );
 
-        if (message[0] == '@'){
-          handle_game_command(client, message);
+        if ( message[0] == '@' ) {
+          handle_game_command( client, message );
         }
       }
     }
@@ -245,7 +273,7 @@ void handle_client( Client client )
   }
 
   remove_client( client.socket );
-  broadcast( client.username + " left the chat!\n", client.lobby);
+  broadcast( client.username + " left the chat!\n", client.lobby );
 }
 
 void server( const string& server_name, const string& host, const string& port )
@@ -255,7 +283,7 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
-  load_words("hangman_wordbank.txt");
+  load_words( "hangman_wordbank.txt" );
 
   while ( true ) {
     TCPSocket new_client = sock.accept();
@@ -278,13 +306,13 @@ void server( const string& server_name, const string& host, const string& port )
     if ( username.empty() )
       username = "Anon";
 
-    Client client =  { client_sock, username, "", false };
+    Client client = { client_sock, username, "" };
     {
       lock_guard<mutex> lock( clients_mutex );
       clients.push_back( client );
     }
 
-    broadcast( username + " joined the chat!\n" , client.lobby);
+    broadcast( username + " joined the chat!\n", client.lobby );
     // TODO: write intro message to client
     thread worker( handle_client, client );
     worker.detach();

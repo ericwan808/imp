@@ -97,9 +97,9 @@ private:
   // map between ip and ARP requests
   struct ARPRequest
   {
-    bool sent = false; // has this request already been sent?
-    uint32_t sent_time { 0 }; // when ARP request was last sent
-    uint32_t received_time { 0 }; // when ARP response was received 
+    bool sent = false;                                // has this request already been sent?
+    uint32_t sent_time { 0 };                         // when ARP request was last sent
+    uint32_t received_time { 0 };                     // when ARP response was received
     std::list<InternetDatagram> waiting_datagrams {}; // datagrams waiting to be sent
   };
 

@@ -35,7 +35,8 @@ private:
   // The router's collection of network interfaces
   std::vector<std::shared_ptr<NetworkInterface>> interfaces_ {};
 
-  struct ForwardingRule {
+  struct ForwardingRule
+  {
     uint32_t route_prefix;
     uint8_t prefix_length;
     std::optional<Address> next_hop;
@@ -46,9 +47,8 @@ private:
   std::vector<ForwardingRule> routing_table_ {};
 
   // returns the ForwardingRule that is the longest match
-  std::vector<ForwardingRule>::const_iterator match_routes(uint32_t route);
+  std::vector<ForwardingRule>::const_iterator match_routes( uint32_t route );
 
   // checks whether a specific prefix matches up to a certain length
-  bool match(uint32_t a, uint32_t b, uint8_t prefix);
-
+  bool match( uint32_t a, uint32_t b, uint8_t prefix );
 };
