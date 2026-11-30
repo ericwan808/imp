@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <random>
 
 using namespace std;
 
@@ -18,6 +19,18 @@ struct Client
 
 vector<Client> clients;
 mutex clients_mutex;
+
+vector<string> words;
+random_device rd;
+mt19937 gen(rd());
+uniform_int_distribution<size_t> dist;
+
+vector<char> answer;
+vector<uint8_t> guesses(26); 
+// 0 is unguessed, 1 is incorrect guess, 2 is correct guess
+int num_guesses;
+bool game_active;
+mutex game_mutex;
 
 string get_username( const shared_ptr<TCPSocket>& socket )
 {
@@ -48,6 +61,108 @@ void remove_client( const shared_ptr<TCPSocket>& socket )
   }
 }
 
+void load_words(const string& filename) {
+    ifstream file(filename);
+
+    if (!file.is_open()) {
+        throw runtime_error("Could not open file: " + filename);
+    }
+
+    string word;
+    while (getline(file, word)) {
+      words.push_back(word);
+    }
+    dist = uniform_int_distribution<size_t>(0, words.size() - 1);
+}
+
+void handle_game_command(shared_ptr<TCPSocket> client, string& message){
+  if (!game_active){
+    if (message == "@PLAY\n"){
+      // broadcast "SERVER: username has started a new game of hangman.\n"
+      setup_game();
+    } else {
+      // write to client "SERVER: No active game to quit.\n"
+    }
+    return;
+  }
+
+  if (message == "@PLAY\n"){
+    // write to client "SERVER: A game of hangman is already in progress.\n"
+  }
+  else if (message == "@QUIT\n"){
+    // broadcast "SERVER: username has terminated the game."
+    game_active = false;
+  }
+  else if (message.size() >= 8 && message.substr(0,7) == "@GUESS "){
+    guess_letter(client, tolower(message[7]));
+  }
+  else if (message == "@INFO\n"){
+    display_game_info();
+  }
+  else if (message == "@HELP\n"){
+    // write instructions to client;
+  } else {
+    // write "SERVER: Invalid command. Type @HELP for list of commands.\n"
+  }
+}
+
+void setup_game(){
+  num_guesses = 0;
+  game_active = true;
+  for(int i = 0; i < 26; i++){
+    guesses[i] = 0;
+  }
+
+  answer = words[dist(gen)];
+  display_game_info();
+}
+
+void guess_letter(shared_ptr<TCPSocket> client, char guess){
+  if (guess - 'a' < 0 || guess - 'a' > 25){
+    // write to client "SERVER: invalid guess"
+    return;
+  }
+  if (guesses[guess-'a'] == 0){
+    if (find(answer.begin(), answer.end(), guess) == haystack.end()){
+      // broadcast "SERVER: username has WRONGLY guessed the letter X"
+      guesses[guess-'a'] = 1;
+    } else {
+      // broadcast "SERVER: username has CORRECTLY guessed the letter X"
+      guesses[guess-'a'] = 2;
+    }
+    num_guesses++;
+    display_game_info();
+  } else {
+    // write to client "SERVER: The letter X has already been guessed"
+  }
+}
+
+void display_game_info(){
+  string displayed_answer(answer.size(), "-");
+  for(int i = 0; i<answer.size(); i++){
+    if (guesses[answer[i] - 'a'] == 2){
+      displayed_answer[i] = answer[i];
+    }
+  }
+
+  string guess_status;
+  for(int i = 0; i<26; i++){
+    if(guesses[i] == 0){
+      guess_status += '-';
+    } else if (guesses[i] == 1){
+      guess_status += "X";
+    } else if (guesses[i] == 2){
+      guess_status += "+"
+    }
+  }
+
+  // broadcast
+  /*"SERVER: " + displayed_answer 
+  + "\n        abcdefghijklmnopqrstuvwxyz\n        " 
+  + guess_status
+  + "\n        Guesses: " + stoi(num_guesses) + "\n"*/ 
+}
+
 void handle_client( shared_ptr<TCPSocket> client )
 {
   string buffer;
@@ -71,6 +186,12 @@ void handle_client( shared_ptr<TCPSocket> client )
         string formatted_message = username + ": " + message + "\n";
         cout << formatted_message;
         broadcast( formatted_message );
+
+        if (message[0] == '@'){
+          unique_lock<mutex> lock( game_mutex );
+          handle_game_command(client, message);
+          lock.unlock();
+        }
       }
     }
   } catch ( const exception& e ) {
@@ -93,6 +214,7 @@ void server( const string& server_name, const string& host, const string& port )
     TCPSocket new_client = sock.accept();
     auto client = make_shared<TCPSocket>( std::move( new_client ) );
     client->write( "Welcome to " + server_name + "!\nEnter username:\n" );
+    // write ("To play type PLAY, to guess type GUESS x, ")
     string username_buffer;
     while ( username_buffer.find( '\n' ) == string::npos ) {
       string data;
