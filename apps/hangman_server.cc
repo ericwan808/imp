@@ -26,8 +26,7 @@ mt19937 gen(rd());
 uniform_int_distribution<size_t> dist;
 
 vector<char> answer;
-vector<uint8_t> guesses(26); 
-// 0 is unguessed, 1 is incorrect guess, 2 is correct guess
+vector<uint8_t> guesses(26); // 0 is unguessed, 1 is incorrect guess, 2 is correct guess
 int num_guesses;
 bool game_active;
 mutex game_mutex;
@@ -76,8 +75,10 @@ void load_words(const string& filename) {
 }
 
 void handle_game_command(shared_ptr<TCPSocket> client, string& message){
+  lock_guard<mutex> lock(game_mutex);
+
   if (!game_active){
-    if (message == "@PLAY\n"){
+    if (message == "@PLAY"){
       // broadcast "SERVER: username has started a new game of hangman.\n"
       setup_game();
     } else {
@@ -86,20 +87,20 @@ void handle_game_command(shared_ptr<TCPSocket> client, string& message){
     return;
   }
 
-  if (message == "@PLAY\n"){
+  if (message == "@PLAY"){
     // write to client "SERVER: A game of hangman is already in progress.\n"
   }
-  else if (message == "@QUIT\n"){
+  else if (message == "@QUIT"){
     // broadcast "SERVER: username has terminated the game."
     game_active = false;
   }
-  else if (message.size() >= 8 && message.substr(0,7) == "@GUESS "){
-    guess_letter(client, tolower(message[7]));
+  else if (message.size() == 7 && message.substr(0,6) == "@GUESS "){
+    guess_letter(client, tolower(message[6]));
   }
-  else if (message == "@INFO\n"){
+  else if (message == "@INFO"){
     display_game_info();
   }
-  else if (message == "@HELP\n"){
+  else if (message == "@HELP"){
     // write instructions to client;
   } else {
     // write "SERVER: Invalid command. Type @HELP for list of commands.\n"
@@ -119,21 +120,21 @@ void setup_game(){
 
 void guess_letter(shared_ptr<TCPSocket> client, char guess){
   if (guess - 'a' < 0 || guess - 'a' > 25){
-    // write to client "SERVER: invalid guess"
+    // write to client "SERVER: Invalid guess.\n"
     return;
   }
   if (guesses[guess-'a'] == 0){
     if (find(answer.begin(), answer.end(), guess) == haystack.end()){
-      // broadcast "SERVER: username has WRONGLY guessed the letter X"
+      // broadcast "SERVER: username has WRONGLY guessed the letter X.\n"
       guesses[guess-'a'] = 1;
     } else {
-      // broadcast "SERVER: username has CORRECTLY guessed the letter X"
+      // broadcast "SERVER: username has CORRECTLY guessed the letter X.\n"
       guesses[guess-'a'] = 2;
     }
     num_guesses++;
     display_game_info();
   } else {
-    // write to client "SERVER: The letter X has already been guessed"
+    // write to client "SERVER: The letter X has already been guessed.\n"
   }
 }
 
@@ -188,9 +189,7 @@ void handle_client( shared_ptr<TCPSocket> client )
         broadcast( formatted_message );
 
         if (message[0] == '@'){
-          unique_lock<mutex> lock( game_mutex );
           handle_game_command(client, message);
-          lock.unlock();
         }
       }
     }
@@ -210,11 +209,12 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
+  load_words("hangman_wordbank.txt");
+
   while ( true ) {
     TCPSocket new_client = sock.accept();
     auto client = make_shared<TCPSocket>( std::move( new_client ) );
     client->write( "Welcome to " + server_name + "!\nEnter username:\n" );
-    // write ("To play type PLAY, to guess type GUESS x, ")
     string username_buffer;
     while ( username_buffer.find( '\n' ) == string::npos ) {
       string data;
@@ -238,6 +238,7 @@ void server( const string& server_name, const string& host, const string& port )
     }
 
     broadcast( username + " joined the chat!\n" );
+    handle_game_command(client, "@HELP"); // immediately show client list of commands
     thread worker( handle_client, client );
     worker.detach();
   }
