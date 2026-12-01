@@ -94,11 +94,13 @@ public:
 
   void display_game_info()
   {
-
+    bool win = true;
     string displayed_answer( answer.size(), '-' );
     for ( size_t i = 0; i < answer.size(); i++ ) {
       if ( guesses[answer[i] - 'a'] == 2 ) {
         displayed_answer[i] = answer[i];
+      } else {
+        win = false;
       }
     }
 
@@ -117,6 +119,11 @@ public:
                       + guess_status + "\n        Guesses: " + to_string( num_guesses ) + "\n";
 
     broadcast( info_str, lobby );
+
+    if ( win ) {
+      game_active = false;
+      broadcast( "SERVER: Game won using " + to_string( num_guesses ) + " guesses.\n" )
+    }
   }
 };
 
@@ -187,6 +194,7 @@ void handle_game_command( Client& client, string& message )
     set_lobby_global( client, message.substr( 6 ) );
     client.lobby = message.substr( 6 );
     client.socket->write( "SERVER: You have joined " + client.lobby + ".\n" );
+    broadcast( "SERVER: " + username + " joined the " + client.lobby + "!\n", client.lobby );
     return;
   }
   if ( message == "@EXIT" ) {
@@ -198,10 +206,6 @@ void handle_game_command( Client& client, string& message )
 
   string lobby = client.lobby;
   HangmanGame& game = get_game( lobby );
-
-  // TODO: if client joined, should quit here after game is created
-
-  cout << lobby << endl;
 
   lock_guard<mutex> lock( game.game_mutex );
 
@@ -261,6 +265,7 @@ void handle_client( Client client )
         cout << formatted_message;
 
         // TODO: if message is @PLAY, replace answer with **** in formatted_message
+        // MAYBE: broadcast to everyone except sender since message already echoed on terminal?
         broadcast( formatted_message, client.lobby );
 
         if ( message[0] == '@' ) {
@@ -273,7 +278,7 @@ void handle_client( Client client )
   }
 
   remove_client( client.socket );
-  broadcast( client.username + " left the chat!\n", client.lobby );
+  broadcast( "SERVER: " + client.username + " left the chat!\n", client.lobby );
 }
 
 void server( const string& server_name, const string& host, const string& port )
@@ -283,7 +288,8 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
-  //load_words( "hangman_wordbank.txt" );
+  // TODO: default wordbank? I've implemented part of it but couldn't get the cmake to work
+  // load_words( "hangman_wordbank.txt" );
 
   while ( true ) {
     TCPSocket new_client = sock.accept();
@@ -312,7 +318,7 @@ void server( const string& server_name, const string& host, const string& port )
       clients.push_back( client );
     }
 
-    broadcast( username + " joined the chat!\n", client.lobby );
+    broadcast( "SERVER: " + username + " joined the chat!\n", client.lobby );
     // TODO: write intro message to client
     thread worker( handle_client, client );
     worker.detach();
