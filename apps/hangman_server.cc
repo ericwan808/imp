@@ -183,15 +183,13 @@ HangmanGame& get_game( const string& lobby )
 
 void handle_game_command( Client& client, string& message )
 {
-
   if ( message.size() >= 7 && message.substr( 0, 6 ) == "@JOIN " ) {
-    lock_guard<mutex> lock( clients_mutex );
     set_lobby_global( client, message.substr( 6 ) );
     client.lobby = message.substr( 6 );
     client.socket->write( "SERVER: You have joined " + client.lobby + ".\n" );
+    return;
   }
   if ( message == "@EXIT" ) {
-    lock_guard<mutex> lock( clients_mutex );
     client.socket->write( "SERVER: You have left " + client.lobby + ".\n" );
     set_lobby_global( client, "" );
     client.lobby = "";
@@ -202,6 +200,8 @@ void handle_game_command( Client& client, string& message )
   HangmanGame& game = get_game( lobby );
 
   // TODO: if client joined, should quit here after game is created
+
+  cout << lobby << endl;
 
   lock_guard<mutex> lock( game.game_mutex );
 
@@ -283,7 +283,7 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
-  load_words( "hangman_wordbank.txt" );
+  //load_words( "hangman_wordbank.txt" );
 
   while ( true ) {
     TCPSocket new_client = sock.accept();
