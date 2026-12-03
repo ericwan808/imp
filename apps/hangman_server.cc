@@ -1,6 +1,7 @@
 #include "socket.hh"
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -14,7 +15,7 @@
 using namespace std;
 
 const vector<string> stages = {
-    R"(
+  R"(
       +---+
       |   |
           |
@@ -23,25 +24,25 @@ const vector<string> stages = {
           |
     =========
 )",
-    R"(
-      +---+
-      |   |
-      O   |
-          |
-          |
-          |
-    =========
-)",
-    R"(
+  R"(
       +---+
       |   |
       O   |
+          |
+          |
+          |
+    =========
+)",
+  R"(
+      +---+
+      |   |
+      O   |
       |   |
           |
           |
     =========
 )",
-    R"(
+  R"(
       +---+
       |   |
       O   |
@@ -50,7 +51,7 @@ const vector<string> stages = {
           |
     =========
 )",
-    R"(
+  R"(
       +---+
       |   |
       O   |
@@ -59,7 +60,7 @@ const vector<string> stages = {
           |
     =========
 )",
-    R"(
+  R"(
       +---+
       |   |
       O   |
@@ -68,7 +69,7 @@ const vector<string> stages = {
           |
     =========
 )",
-    R"(
+  R"(
       +---+
       |   |
       O   |
@@ -76,8 +77,12 @@ const vector<string> stages = {
      / \  |
           |
     =========
-)"
-};
+)" };
+
+string get_color( int textColor )
+{
+  return "\033[" + to_string( textColor ) + "m";
+}
 
 struct Client
 {
@@ -118,56 +123,87 @@ public:
 
   explicit HangmanGame( string lobby_name ) : lobby( lobby_name ) {}
 
-  // TODO: make sure answ only contains a-z
+  string removeSpecialCharacter( string s )
+
+  {
+
+    string ans = "";
+
+    for ( auto ch : s ) {
+
+      if ( isalpha( ch ) )
+
+        ans += ch;
+    }
+
+    return ans;
+  }
+
   void setup_game( Client& client, string answ )
   {
     num_guesses = 0;
     game_active = true;
+
     for ( int i = 0; i < 26; i++ ) {
       guesses[i] = 0;
     }
 
     game_host = client.socket;
+    unsigned before = answ.size();
+    answ = removeSpecialCharacter( answ );
 
+    if ( answ.size() < before )
+      broadcast( "SERVER: Removed illegal characters from the answer.\n", lobby );
     if ( !answ.empty() ) {
       answer = answ;
     } else {
       answer = words[dist( gen )];
     }
+
     display_game_info();
   }
 
   bool guess_letter( Client& client, char guess )
   {
     if ( guess - 'a' < 0 || guess - 'a' > 25 ) {
-      client.socket->write( "SERVER: Invalid guess.\n" );
+      client.socket->write( get_color( 31 ) + "SERVER: Invalid guess." + get_color( 0 ) + "\n" );
       return true;
     }
     if ( guesses[guess - 'a'] == 0 ) {
       if ( find( answer.begin(), answer.end(), guess ) == answer.end() ) {
-        broadcast( "SERVER: " + client.username + " has WRONGLY guessed the letter " + guess + ".\n", lobby );
+        broadcast( get_color( 33 ) + "SERVER: " + client.username + " has WRONGLY guessed the letter " + guess + "."
+                     + get_color( 0 ) + "\n",
+                   lobby );
         guesses[guess - 'a'] = 1;
 
-        unsigned wrong_guesses = accumulate( guesses.begin(), guesses.end(), 0 );
+        unsigned wrong_guesses = 0;
+        for ( int i = 0; i < 26; i++ ) {
+          if (guesses[i] == 1){
+            wrong_guesses++;
+          }
+        }
         broadcast( stages[wrong_guesses - 1], lobby );
         if ( wrong_guesses >= 7 ) {
           // end game
-          broadcast( "SERVER: You lost. The word was " + answer + ".\n", lobby );
+          broadcast( get_color( 33 ) + "SERVER: You lost. The word was " + answer + "." + get_color( 0 ) + "\n",
+                     lobby );
           return false;
         }
       } else {
-        broadcast( "SERVER: " + client.username + " has CORRECTLY guessed the letter " + guess + "!\n", lobby );
+        broadcast( get_color( 32 ) + "SERVER: " + client.username + " has CORRECTLY guessed the letter " + guess
+                     + "!" + get_color( 0 ) + "\n",
+                   lobby );
         guesses[guess - 'a'] = 2;
       }
       num_guesses++;
       display_game_info();
     } else {
-      client.socket->write( "SERVER: The letter " + string { guess } + " has already been guessed.\n" );
+      client.socket->write( get_color( 31 ) + "SERVER: The letter " + string { guess }
+                            + " has already been guessed." + get_color( 0 ) + "\n" );
     }
 
     return true;
   }
-
 
   void display_game_info()
   {
@@ -199,7 +235,9 @@ public:
 
     if ( win ) {
       game_active = false;
-      broadcast( "SERVER: Game won using " + to_string( num_guesses ) + " guesses.\n", lobby );
+      broadcast( get_color( 32 ) + "SERVER: Game won using " + to_string( num_guesses ) + " guesses."
+                   + get_color( 0 ) + "\n",
+                 lobby );
     }
   }
 };
@@ -229,7 +267,7 @@ void set_lobby_global( Client& client, const string& lobby )
 
 void load_words( const string& filename )
 {
-  ifstream file( filename );
+  ifstream file( filesystem::current_path() / "apps" / filename );
 
   if ( !file.is_open() ) {
     throw runtime_error( "Could not open file: " + filename );
@@ -257,16 +295,19 @@ void handle_game_command( Client& client, string& message )
   if ( message.size() >= 7 && message.substr( 0, 6 ) == "@JOIN " ) {
     set_lobby_global( client, message.substr( 6 ) );
     client.lobby = message.substr( 6 );
-    client.socket->write( "SERVER: You have joined " + client.lobby + ".\n" );
-    broadcast( "SERVER: " + client.username + " joined the " + client.lobby + "!\n", client.lobby );
+    client.socket->write( get_color( 32 ) + "SERVER: You have joined " + client.lobby + "." + get_color( 0 )
+                          + "\n" );
+    broadcast( get_color( 32 ) + "SERVER: " + client.username + " joined the " + client.lobby + "!" + get_color( 0 )
+                 + "\n",
+               client.lobby );
     return;
   }
   if ( message == "@EXIT" ) {
     if ( client.lobby == "" ) {
-      client.socket->write( "SERVER: You are in the home lobby.\n" );
+      client.socket->write( get_color( 31 ) + "SERVER: You are in the home lobby." + get_color( 0 ) + "\n" );
       return;
     }
-    client.socket->write( "SERVER: You have left " + client.lobby + ".\n" );
+    client.socket->write( get_color( 33 ) + "SERVER: You have left " + client.lobby + "." + get_color( 0 ) + "\n" );
     set_lobby_global( client, "" );
     client.lobby = "";
     return;
@@ -279,26 +320,34 @@ void handle_game_command( Client& client, string& message )
 
   if ( !game.game_active ) {
     if ( message.size() >= 7 && message.substr( 0, 6 ) == "@PLAY " ) {
-      broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
+      broadcast( get_color( 32 ) + "SERVER: " + client.username + " has started a new game of hangman."
+                   + get_color( 0 ) + "\n",
+                 lobby );
       string answer = message.substr( 6 );
       game.setup_game( client, answer );
     } else if ( message == "@PLAY" ) {
-      broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
+      broadcast( get_color( 32 ) + "SERVER: " + client.username + " has started a new game of hangman."
+                   + get_color( 0 ) + "\n",
+                 lobby );
       game.setup_game( client, "" );
     } else {
-      client.socket->write( "SERVER: No active game. Start one with @PLAY\n" );
+      client.socket->write( get_color( 31 ) + "SERVER: No active game. Start one with @PLAY." + get_color( 0 )
+                            + "\n" );
     }
     return;
   }
 
   if ( message.substr( 0, 6 ) == "@PLAY " ) {
-    client.socket->write( "SERVER: A game of hangman is already in progress in this lobby.\n" );
+    client.socket->write( get_color( 31 ) + "SERVER: A game of hangman is already in progress in this lobby."
+                          + get_color( 0 ) + "\n" );
   } else if ( message == "@QUIT" ) {
     if ( client.socket == game.game_host ) {
-      broadcast( "SERVER: " + client.username + " has terminated the game.\n", lobby );
+      broadcast( get_color( 33 ) + "SERVER: " + client.username + " has terminated the game." + get_color( 0 )
+                   + "\n",
+                 lobby );
       game.game_active = false;
     } else {
-      client.socket->write( "SERVER: You cannot terminate the game.\n" );
+      client.socket->write( get_color( 31 ) + "SERVER: You cannot terminate the game." + get_color( 0 ) + "\n" );
     }
 
   } else if ( message.size() == 8 && message.substr( 0, 7 ) == "@GUESS " ) {
@@ -307,11 +356,15 @@ void handle_game_command( Client& client, string& message )
     game.display_game_info();
   } else if ( message == "@HELP" ) {
     client.socket->write(
-      "SERVER: @PLAY [secretword] to start a new game\n        @QUIT to terminate a game if you are the host\n     "
-      "   @GUESS [letter] to guess a letter\n        @INFO to display current game state\n        @HELP to show "
-      "this list of commands\n        @JOIN [lobby] to join a lobby\n        @EXIT to leave a lobby\n" );
+      get_color( 33 )
+      + "SERVER: @PLAY [secretword] to start a new game\n        @QUIT to terminate a game if you are the host\n   "
+        "  "
+        "   @GUESS [letter] to guess a letter\n        @INFO to display current game state\n        @HELP to show "
+        "this list of commands\n        @JOIN [lobby] to join a lobby\n        @EXIT to leave a lobby"
+      + get_color( 0 ) + "\n" );
   } else {
-    client.socket->write( "SERVER: Invalid command. Type @HELP for list of commands.\n" );
+    client.socket->write( get_color( 31 ) + "SERVER: Invalid command. Type @HELP for list of commands."
+                          + get_color( 0 ) + "\n" );
   }
 }
 
@@ -362,7 +415,7 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
-  load_words( "hangman_wordbank.txt" );
+  load_words( "./hangman_wordbank.txt" );
 
   while ( true ) {
     TCPSocket new_client = sock.accept();
