@@ -13,6 +13,72 @@
 
 using namespace std;
 
+const vector<string> stages = {
+    R"(
+      +---+
+      |   |
+          |
+          |
+          |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+          |
+          |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+      |   |
+          |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+     /|   |
+          |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+     /|\  |
+          |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+     /|\  |
+     /    |
+          |
+    =========
+)",
+    R"(
+      +---+
+      |   |
+      O   |
+     /|\  |
+     / \  |
+          |
+    =========
+)"
+};
+
 struct Client
 {
   shared_ptr<TCPSocket> socket;
@@ -71,16 +137,24 @@ public:
     display_game_info();
   }
 
-  void guess_letter( Client& client, char guess )
+  bool guess_letter( Client& client, char guess )
   {
     if ( guess - 'a' < 0 || guess - 'a' > 25 ) {
       client.socket->write( "SERVER: Invalid guess.\n" );
-      return;
+      return true;
     }
     if ( guesses[guess - 'a'] == 0 ) {
       if ( find( answer.begin(), answer.end(), guess ) == answer.end() ) {
         broadcast( "SERVER: " + client.username + " has WRONGLY guessed the letter " + guess + ".\n", lobby );
         guesses[guess - 'a'] = 1;
+
+        unsigned wrong_guesses = accumulate( guesses.begin(), guesses.end(), 0 );
+        broadcast( stages[wrong_guesses - 1], lobby );
+        if ( wrong_guesses >= 7 ) {
+          // end game
+          broadcast( "SERVER: You lost. The word was " + answer + ".\n", lobby );
+          return false;
+        }
       } else {
         broadcast( "SERVER: " + client.username + " has CORRECTLY guessed the letter " + guess + "!\n", lobby );
         guesses[guess - 'a'] = 2;
@@ -90,7 +164,10 @@ public:
     } else {
       client.socket->write( "SERVER: The letter " + string { guess } + " has already been guessed.\n" );
     }
+
+    return true;
   }
+
 
   void display_game_info()
   {
@@ -168,8 +245,6 @@ void load_words( const string& filename )
 HangmanGame& get_game( const string& lobby )
 {
   lock_guard<mutex> lock( games_mutex );
-
-  // TODO: I'm not sure if its necessary to use a map here, could use vector for ease of reading
   if ( !games.contains( lobby ) ) {
     games.emplace( lobby, lobby );
   }
@@ -187,7 +262,7 @@ void handle_game_command( Client& client, string& message )
     return;
   }
   if ( message == "@EXIT" ) {
-    if (client.lobby == ""){
+    if ( client.lobby == "" ) {
       client.socket->write( "SERVER: You are in the home lobby.\n" );
       return;
     }
@@ -207,7 +282,7 @@ void handle_game_command( Client& client, string& message )
       broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
       string answer = message.substr( 6 );
       game.setup_game( client, answer );
-    } else if (message == "@PLAY"){
+    } else if ( message == "@PLAY" ) {
       broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
       game.setup_game( client, "" );
     } else {
@@ -227,17 +302,14 @@ void handle_game_command( Client& client, string& message )
     }
 
   } else if ( message.size() == 8 && message.substr( 0, 7 ) == "@GUESS " ) {
-    game.guess_letter( client, tolower( message[7] ) );
+    game.game_active = game.guess_letter( client, tolower( message[7] ) );
   } else if ( message == "@INFO" ) {
     game.display_game_info();
-  } else if ( message == "@HELP" ) {        
-    client.socket->write( "SERVER: @PLAY [secretword] to start a new game\n        
-      @QUIT to terminate a game if you are the host\n        
-      @GUESS [letter] to guess a letter\n        
-      @INFO to display current game state\n        
-      @HELP to show this list of commands\n        
-      @JOIN [lobby] to join a lobby\n        
-      @EXIT to leave a lobby\n" );
+  } else if ( message == "@HELP" ) {
+    client.socket->write(
+      "SERVER: @PLAY [secretword] to start a new game\n        @QUIT to terminate a game if you are the host\n     "
+      "   @GUESS [letter] to guess a letter\n        @INFO to display current game state\n        @HELP to show "
+      "this list of commands\n        @JOIN [lobby] to join a lobby\n        @EXIT to leave a lobby\n" );
   } else {
     client.socket->write( "SERVER: Invalid command. Type @HELP for list of commands.\n" );
   }
@@ -263,7 +335,7 @@ void handle_client( Client client )
           continue;
 
         string formatted_message = client.username + ": " + message + "\n";
-        if (message.substr( 0, 5 ) == "@PLAY"){
+        if ( message.substr( 0, 5 ) == "@PLAY" ) {
           formatted_message = client.username + ": @PLAY ****\n";
         }
         cout << formatted_message;
