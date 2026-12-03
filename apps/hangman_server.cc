@@ -122,25 +122,13 @@ public:
 
     if ( win ) {
       game_active = false;
-      broadcast( "SERVER: Game won using " + to_string( num_guesses ) + " guesses.\n" )
+      broadcast( "SERVER: Game won using " + to_string( num_guesses ) + " guesses.\n", lobby );
     }
   }
 };
 
 unordered_map<string, HangmanGame> games;
 mutex games_mutex;
-
-/*
-string get_username( const shared_ptr<TCPSocket>& socket )
-{
-  lock_guard<mutex> lock( clients_mutex );
-  for ( const auto& client : clients ) {
-    if ( client.socket == socket )
-      return client.username;
-  }
-
-  return "Anon";
-}*/
 
 void remove_client( const shared_ptr<TCPSocket>& socket )
 {
@@ -181,6 +169,7 @@ HangmanGame& get_game( const string& lobby )
 {
   lock_guard<mutex> lock( games_mutex );
 
+  // TODO: I'm not sure if its necessary to use a map here, could use vector for ease of reading
   if ( !games.contains( lobby ) ) {
     games.emplace( lobby, lobby );
   }
@@ -194,10 +183,14 @@ void handle_game_command( Client& client, string& message )
     set_lobby_global( client, message.substr( 6 ) );
     client.lobby = message.substr( 6 );
     client.socket->write( "SERVER: You have joined " + client.lobby + ".\n" );
-    broadcast( "SERVER: " + username + " joined the " + client.lobby + "!\n", client.lobby );
+    broadcast( "SERVER: " + client.username + " joined the " + client.lobby + "!\n", client.lobby );
     return;
   }
   if ( message == "@EXIT" ) {
+    if (client.lobby == ""){
+      client.socket->write( "SERVER: You are in the home lobby.\n" );
+      return;
+    }
     client.socket->write( "SERVER: You have left " + client.lobby + ".\n" );
     set_lobby_global( client, "" );
     client.lobby = "";
@@ -210,11 +203,13 @@ void handle_game_command( Client& client, string& message )
   lock_guard<mutex> lock( game.game_mutex );
 
   if ( !game.game_active ) {
-    // TODO: when using @PLAY with no given answer call setup_game("");
     if ( message.size() >= 7 && message.substr( 0, 6 ) == "@PLAY " ) {
       broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
       string answer = message.substr( 6 );
       game.setup_game( client, answer );
+    } else if (message == "@PLAY"){
+      broadcast( "SERVER: " + client.username + " has started a new game of hangman.\n", lobby );
+      game.setup_game( client, "" );
     } else {
       client.socket->write( "SERVER: No active game. Start one with @PLAY\n" );
     }
@@ -232,11 +227,17 @@ void handle_game_command( Client& client, string& message )
     }
 
   } else if ( message.size() == 8 && message.substr( 0, 7 ) == "@GUESS " ) {
-    game.guess_letter( client, tolower( message[7] ) ); // TODO: error checking
+    game.guess_letter( client, tolower( message[7] ) );
   } else if ( message == "@INFO" ) {
     game.display_game_info();
-  } else if ( message == "@HELP" ) {         // TODO: currently @HELP only runs when game is active
-    client.socket->write( "SERVER: ...\n" ); // TODO: list help commands
+  } else if ( message == "@HELP" ) {        
+    client.socket->write( "SERVER: @PLAY [secretword] to start a new game\n        
+      @QUIT to terminate a game if you are the host\n        
+      @GUESS [letter] to guess a letter\n        
+      @INFO to display current game state\n        
+      @HELP to show this list of commands\n        
+      @JOIN [lobby] to join a lobby\n        
+      @EXIT to leave a lobby\n" );
   } else {
     client.socket->write( "SERVER: Invalid command. Type @HELP for list of commands.\n" );
   }
@@ -262,10 +263,11 @@ void handle_client( Client client )
           continue;
 
         string formatted_message = client.username + ": " + message + "\n";
+        if (message.substr( 0, 5 ) == "@PLAY"){
+          formatted_message = client.username + ": @PLAY ****\n";
+        }
         cout << formatted_message;
 
-        // TODO: if message is @PLAY, replace answer with **** in formatted_message
-        // MAYBE: broadcast to everyone except sender since message already echoed on terminal?
         broadcast( formatted_message, client.lobby );
 
         if ( message[0] == '@' ) {
@@ -288,8 +290,7 @@ void server( const string& server_name, const string& host, const string& port )
   sock.bind( Address { host, port } );
   sock.listen();
 
-  // TODO: default wordbank? I've implemented part of it but couldn't get the cmake to work
-  // load_words( "hangman_wordbank.txt" );
+  load_words( "hangman_wordbank.txt" );
 
   while ( true ) {
     TCPSocket new_client = sock.accept();
@@ -319,7 +320,6 @@ void server( const string& server_name, const string& host, const string& port )
     }
 
     broadcast( "SERVER: " + username + " joined the chat!\n", client.lobby );
-    // TODO: write intro message to client
     thread worker( handle_client, client );
     worker.detach();
   }
